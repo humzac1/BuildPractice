@@ -1,0 +1,17 @@
+# Scraped article data — contents are not tracked
+data/*
+!data/.gitkeep
+
+# Playwright persistent browser profile (contains your SA session)
+.browser-profile/
+
+# Secrets
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
