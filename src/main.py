@@ -7,10 +7,9 @@
 import argparse
 import sys
 
-from . import config, storage
-from .agent import analyze
+from . import storage
 from .agent.schema import StockVerdict
-from .scraper import scrape_ticker
+from .pipeline import NoArticles, ensure_articles, run_pipeline
 from .scraper.article import ParseError
 from .scraper.polite import BlockedError, BudgetExceeded
 from .ticker import InvalidTicker, normalize_ticker
@@ -76,29 +75,34 @@ def main(argv: list[str] | None = None) -> int:
         print("error: --no-scrape and --scrape-only are mutually exclusive.", file=sys.stderr)
         return 2
 
+    # The CLI's only job here is turning events into printed lines. The run
+    # sequence itself lives in pipeline.py, shared with the web UI.
+    def report(event):
+        print(event["message"])
+
     try:
         if args.scrape_only:
             # Deliberately never reaches the agent: the scraper and the API are
             # independently blockable, so they are independently runnable.
-            articles = scrape_ticker(symbol, headless=args.headless, dump_html=args.dump_html)
+            articles = ensure_articles(symbol, force=True, headless=args.headless,
+                                       dump_html=args.dump_html, on_event=report)
             print(f"\nSaved {len(articles)} article(s) to {storage.article_dir(symbol)}.")
             print("No API call was made. Run without --scrape-only to get a verdict.")
             return 0
 
-        if args.no_scrape:
-            if not storage.load_articles(symbol):
-                print(f"error: no articles on disk for {symbol}, and --no-scrape was given.",
-                      file=sys.stderr)
-                return 1
-        elif storage.is_fresh(symbol) and not args.force:
-            count = len(storage.load_articles(symbol))
-            print(f"Using {count} cached articles for {symbol} "
-                  f"(fresher than {config.SCRAPE_TTL_HOURS}h; --force to re-scrape).")
-        else:
-            scrape_ticker(symbol, headless=args.headless, dump_html=args.dump_html)
+        verdict = run_pipeline(
+            symbol,
+            force=args.force,
+            headless=args.headless,
+            dump_html=args.dump_html,
+            no_scrape=args.no_scrape,
+            on_event=report,
+        )
 
-        verdict = analyze(symbol)
-
+    except NoArticles as exc:
+        # pipeline.py stays front-end neutral; the flag hint belongs here.
+        print(f"error: {exc} Drop --no-scrape to fetch them.", file=sys.stderr)
+        return 1
     except BlockedError as exc:
         print(f"\nblocked: {exc}", file=sys.stderr)
         return 1

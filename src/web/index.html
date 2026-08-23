@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conviction — Seeking Alpha verdicts</title>
+<style>
+  :root {
+    --paper:      #F5F4F0;
+    --panel:      #FFFFFF;
+    --ink:        #16171B;
+    --ink-2:      #5A5B63;
+    --ink-3:      #8B8C93;
+    --rule:       #DAD8D0;
+    --signal:     #3B3AC9;
+    --signal-dim: #E4E3FA;
+    --warn:       #A6641E;
+    --warn-dim:   #F6EADC;
+
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #141519; --panel: #1B1D22; --ink: #ECEBE6; --ink-2: #A0A1A9;
+      --ink-3: #6E7079; --rule: #2C2F36; --signal: #8E8CF5; --signal-dim: #24244A;
+      --warn: #D89A55; --warn-dim: #3A2E1E;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font-family: var(--sans); font-size: 16px; line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 780px; margin: 0 auto; padding: 48px 24px 96px; }
+
+  .eyebrow {
+    font-family: var(--mono); font-size: 11px; letter-spacing: .14em;
+    text-transform: uppercase; color: var(--ink-3); margin: 0 0 10px;
+  }
+  h1 {
+    margin: 0; font-size: clamp(30px, 6vw, 44px); line-height: 1.05;
+    letter-spacing: -.03em; font-weight: 640;
+  }
+  .lede { margin: 14px 0 0; color: var(--ink-2); max-width: 52ch; }
+
+  .panel {
+    background: var(--panel); border: 1px solid var(--rule); border-radius: 4px;
+    padding: 22px; margin-top: 28px;
+  }
+  .panel[hidden] { display: none; }
+
+  /* ---- ticker entry ---- */
+  form { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+  label {
+    display: block; font-family: var(--mono); font-size: 11px;
+    letter-spacing: .12em; text-transform: uppercase; color: var(--ink-3);
+    margin-bottom: 7px;
+  }
+  input[type=text] {
+    font-family: var(--mono); font-size: 22px; font-weight: 600;
+    letter-spacing: .08em; text-transform: uppercase;
+    padding: 10px 14px; width: 190px; color: var(--ink);
+    background: var(--paper); border: 1px solid var(--rule); border-radius: 3px;
+  }
+  input[type=text]:focus-visible, button:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--signal); outline-offset: 2px;
+  }
+  button {
+    font: inherit; font-weight: 560; padding: 12px 22px; border-radius: 3px;
+    border: 1px solid var(--ink); background: var(--ink); color: var(--paper);
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: var(--signal); border-color: var(--signal); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .check { display: flex; align-items: center; gap: 7px; font-size: 14px; color: var(--ink-2); }
+
+  .notice {
+    margin-top: 16px; padding: 11px 13px; border-radius: 3px;
+    background: var(--warn-dim); border-left: 2px solid var(--warn);
+    font-size: 14px; color: var(--ink);
+  }
+
+  /* ---- progress ---- */
+  #log {
+    font-family: var(--mono); font-size: 12.5px; line-height: 1.75;
+    color: var(--ink-2); max-height: 220px; overflow-y: auto;
+    margin: 0; white-space: pre-wrap; word-break: break-word;
+  }
+  #log div { padding-left: 14px; text-indent: -14px; }
+  #log div.tool { color: var(--signal); }
+  #log div.now::before { content: "▸ "; color: var(--signal); }
+
+  .failure {
+    border-left: 2px solid var(--warn); background: var(--warn-dim);
+    padding: 14px 16px; border-radius: 3px;
+  }
+  .failure h3 { margin: 0 0 6px; font-size: 15px; }
+  .failure p { margin: 0; font-size: 14.5px; color: var(--ink-2); }
+
+  /* ---- the verdict ---- */
+  .call { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  .call .sym {
+    font-family: var(--mono); font-size: 15px; font-weight: 700;
+    letter-spacing: .1em; color: var(--ink-3);
+  }
+  .call .dir {
+    font-size: clamp(32px, 7vw, 46px); font-weight: 660;
+    letter-spacing: -.03em; line-height: 1;
+  }
+
+  /* Signature: the conviction ruler. The score means nothing without the
+     scale beside it — a 2 is "the sources disagree", not a weak buy. */
+  .ruler { margin: 30px 0 6px; }
+  .ruler-track {
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px;
+  }
+  .stop {
+    border-top: 2px solid var(--rule); padding-top: 9px;
+    font-family: var(--mono); font-size: 10px; letter-spacing: .08em;
+    text-transform: uppercase; color: var(--ink-3);
+    transition: color .45s ease, border-color .45s ease;
+  }
+  .stop .n { display: block; font-size: 17px; font-weight: 700; margin-bottom: 3px; color: var(--ink-3); transition: inherit; }
+  .stop.on { border-top-color: var(--signal); color: var(--ink); }
+  .stop.on .n { color: var(--signal); }
+  .stop.filled { border-top-color: var(--signal); }
+  @media (prefers-reduced-motion: reduce) { .stop, .stop .n { transition: none; } }
+
+  .rationale { margin: 26px 0 0; font-size: 17px; line-height: 1.62; }
+
+  .evidence {
+    margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--rule);
+    display: flex; gap: 26px; flex-wrap: wrap;
+    font-family: var(--mono); font-size: 12px; color: var(--ink-2);
+  }
+  .evidence b { display: block; color: var(--ink-3); font-weight: 500;
+                letter-spacing: .1em; text-transform: uppercase; font-size: 10px;
+                margin-bottom: 3px; }
+
+  /* ---- sources ---- */
+  h2 {
+    font-family: var(--mono); font-size: 11px; letter-spacing: .14em;
+    text-transform: uppercase; color: var(--ink-3); margin: 0 0 4px; font-weight: 500;
+  }
+  .sources-note { margin: 0 0 18px; font-size: 14px; color: var(--ink-2); }
+  .src { padding: 14px 0; border-top: 1px solid var(--rule); }
+  .src:first-of-type { border-top: none; padding-top: 4px; }
+  .src .t { font-weight: 560; margin-bottom: 5px; }
+  .src .m {
+    font-family: var(--mono); font-size: 11.5px; color: var(--ink-3);
+    display: flex; gap: 14px; flex-wrap: wrap;
+  }
+  .tag {
+    font-family: var(--mono); font-size: 10px; letter-spacing: .08em;
+    text-transform: uppercase; padding: 1px 6px; border-radius: 2px;
+    background: var(--signal-dim); color: var(--signal);
+  }
+  .tag.preview { background: var(--warn-dim); color: var(--warn); }
+  .empty { color: var(--ink-3); font-size: 14px; margin: 0; }
+
+  footer {
+    margin-top: 40px; font-family: var(--mono); font-size: 11px;
+    color: var(--ink-3); line-height: 1.7;
+  }
+</style>
+</head>
+<body>
+<main>
+  <p class="eyebrow">Local research tool</p>
+  <h1>What are the analysts saying?</h1>
+  <p class="lede">
+    Reads the three most recent Seeking Alpha analysis articles for a ticker and
+    returns one call, scored by how well the sources actually support it.
+  </p>
+
+  <section class="panel">
+    <form id="form">
+      <div>
+        <label for="ticker">Ticker</label>
+        <input id="ticker" type="text" autocomplete="off" spellcheck="false"
+               placeholder="NVDA" maxlength="10" required>
+      </div>
+      <button id="go" type="submit">Get a verdict</button>
+      <label class="check" for="force">
+        <input id="force" type="checkbox"> Re-scrape even if cached
+      </label>
+    </form>
+    <p class="notice" id="browser-notice">
+      A Chrome window will open on this machine while it reads Seeking Alpha,
+      using the account you signed in with. Leave it alone — it closes itself.
+      Cached articles under 24 hours old skip that step entirely.
+    </p>
+  </section>
+
+  <section class="panel" id="progress-panel" hidden>
+    <h2>Progress</h2>
+    <div id="log"></div>
+  </section>
+
+  <section class="panel failure" id="failure-panel" hidden>
+    <h3 id="failure-title"></h3>
+    <p id="failure-message"></p>
+  </section>
+
+  <section class="panel" id="verdict-panel" hidden>
+    <div class="call">
+      <span class="sym" id="v-ticker"></span>
+      <span class="dir" id="v-direction"></span>
+    </div>
+
+    <div class="ruler">
+      <div class="ruler-track" id="ruler"></div>
+    </div>
+
+    <p class="rationale" id="v-rationale"></p>
+
+    <div class="evidence">
+      <span><b>Evidence spans</b><span id="v-range"></span></span>
+      <span><b>Articles used</b><span id="v-articles"></span></span>
+    </div>
+  </section>
+
+  <section class="panel" id="sources-panel" hidden>
+    <h2>Sources</h2>
+    <p class="sources-note">
+      Exactly what the model read. Nothing else informed the call.
+    </p>
+    <div id="sources"></div>
+  </section>
+
+  <footer>
+    Runs on this machine only · one job at a time · 6 page loads per run
+  </footer>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  // The conviction scale, spelled out. The number is meaningless without it.
+  var STOPS = [
+    [1, "conflicted"],
+    [2, "weak"],
+    [3, "moderate"],
+    [4, "clear"],
+    [5, "consensus"]
+  ];
+
+  var $ = function (id) { return document.getElementById(id); };
+  var form = $("form"), tickerInput = $("ticker"), goButton = $("go"),
+      forceBox = $("force"), log = $("log");
+  var stream = null;
+
+  function show(id) { $(id).hidden = false; }
+  function hide(id) { $(id).hidden = true; }
+
+  function clear(node) {
+    while (node.firstChild) { node.removeChild(node.firstChild); }
+  }
+
+  // Every string below originates in a scraped third-party page. It reaches the
+  // DOM as text, never as markup — textContent only, no innerHTML anywhere.
+  function line(text, kind) {
+    var div = document.createElement("div");
+    div.textContent = text;
+    if (kind) { div.className = kind; }
+    var previous = log.lastElementChild;
+    if (previous) { previous.classList.remove("now"); }
+    log.appendChild(div);
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function fail(title, message) {
+    $("failure-title").textContent = title;
+    $("failure-message").textContent = message;
+    show("failure-panel");
+  }
+
+  var FAILURES = {
+    BlockedError: "Seeking Alpha blocked the read",
+    InvalidTicker: "That ticker isn't valid",
+    ParseError: "Couldn't read the articles",
+    NoArticles: "Nothing to analyze",
+    BudgetExceeded: "Stopped at the page budget",
+    Timeout: "The run stopped responding"
+  };
+
+  function drawRuler(conviction) {
+    var ruler = $("ruler");
+    clear(ruler);
+    STOPS.forEach(function (stop) {
+      var cell = document.createElement("div");
+      cell.className = "stop"
+        + (stop[0] === conviction ? " on" : "")
+        + (stop[0] <= conviction ? " filled" : "");
+      var num = document.createElement("span");
+      num.className = "n";
+      num.textContent = String(stop[0]);
+      cell.appendChild(num);
+      cell.appendChild(document.createTextNode(stop[1]));
+      ruler.appendChild(cell);
+    });
+  }
+
+  function renderVerdict(v) {
+    $("v-ticker").textContent = v.ticker;
+    $("v-direction").textContent = v.direction;
+    $("v-rationale").textContent = v.rationale;
+    $("v-range").textContent = v.evidence_date_range || "unknown";
+    $("v-articles").textContent = (v.articles_considered || []).join("  ") || "none cited";
+    drawRuler(v.conviction);
+    show("verdict-panel");
+  }
+
+  function renderSources(articles) {
+    var box = $("sources");
+    clear(box);
+
+    if (!articles.length) {
+      var none = document.createElement("p");
+      none.className = "empty";
+      none.textContent = "No articles on disk yet.";
+      box.appendChild(none);
+      show("sources-panel");
+      return;
+    }
+
+    articles.forEach(function (a) {
+      var row = document.createElement("div");
+      row.className = "src";
+
+      var title = document.createElement("div");
+      title.className = "t";
+      title.textContent = a.title;
+      row.appendChild(title);
+
+      var meta = document.createElement("div");
+      meta.className = "m";
+      [a.author, a.published_at, a.word_count + " words", "id " + a.article_id]
+        .forEach(function (bit) {
+          var span = document.createElement("span");
+          span.textContent = bit;
+          meta.appendChild(span);
+        });
+
+      var tag = document.createElement("span");
+      tag.className = "tag" + (a.access === "preview" ? " preview" : "");
+      tag.textContent = a.access === "preview" ? "preview only" : "full text";
+      meta.appendChild(tag);
+
+      row.appendChild(meta);
+      box.appendChild(row);
+    });
+    show("sources-panel");
+  }
+
+  function loadSources(ticker) {
+    fetch("/api/articles/" + encodeURIComponent(ticker))
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) { if (data) { renderSources(data.articles); } })
+      .catch(function () { /* the verdict still stands without the disclosure */ });
+  }
+
+  function finish() {
+    goButton.disabled = false;
+    goButton.textContent = "Get a verdict";
+    if (stream) { stream.close(); stream = null; }
+  }
+
+  function listen(jobId, ticker) {
+    stream = new EventSource("/api/events/" + encodeURIComponent(jobId));
+
+    stream.onmessage = function (message) {
+      var event = JSON.parse(message.data);
+
+      if (event.phase === "verdict") {
+        renderVerdict(event.verdict);
+        loadSources(ticker);
+        return;
+      }
+      if (event.phase === "error") {
+        fail(FAILURES[event.kind] || "The run failed", event.message);
+        loadSources(ticker);
+        finish();
+        return;
+      }
+      if (event.phase === "done") {
+        finish();
+        return;
+      }
+      if (event.phase === "tool_call") {
+        // Built from the structured fields, not the CLI's formatted string —
+        // the UI shouldn't depend on how the terminal happens to word things.
+        var arg = event.input && (event.input.article_id || event.input.ticker) || "";
+        line(event.name + "  " + arg, "tool now");
+        return;
+      }
+      line(event.message.trim(), "now");
+    };
+
+    stream.onerror = function () {
+      if (stream) {
+        fail("Lost contact with the run",
+             "The connection closed early. Check the terminal running the server.");
+        finish();
+      }
+    };
+  }
+
+  form.addEventListener("submit", function (submitEvent) {
+    submitEvent.preventDefault();
+    var ticker = tickerInput.value.trim().toUpperCase();
+    if (!ticker) { return; }
+
+    hide("verdict-panel");
+    hide("failure-panel");
+    hide("sources-panel");
+    clear(log);
+    show("progress-panel");
+    goButton.disabled = true;
+    goButton.textContent = "Reading…";
+
+    fetch("/api/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ticker: ticker, force: forceBox.checked })
+    })
+      .then(function (response) {
+        return response.json().then(function (data) {
+          return { status: response.status, data: data };
+        });
+      })
+      .then(function (result) {
+        if (result.status === 200) {
+          listen(result.data.job_id, result.data.ticker);
+          return;
+        }
+        var title = result.status === 409 ? "A run is already going"
+                  : result.status === 400 ? "That ticker isn't valid"
+                  : "Couldn't start the run";
+        fail(title, result.data.error || "Unknown error.");
+        finish();
+      })
+      .catch(function () {
+        fail("The server isn't responding",
+             "Make sure `python -m src.web` is still running in your terminal.");
+        finish();
+      });
+  });
+
+  tickerInput.focus();
+})();
+</script>
+</body>
+</html>

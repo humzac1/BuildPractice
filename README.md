@@ -99,6 +99,25 @@ cookie currently in the profile. One of them is the real login marker; add it to
 `SESSION_COOKIES` in `src/scraper/session.py` and re-run. Closing the window
 also ends the wait cleanly rather than hanging until the 10-minute deadline.
 
+## Web UI
+
+```bash
+.venv/bin/python -m src.web
+```
+
+Opens a browser at `http://127.0.0.1:8765`. Same pipeline, same freshness gate,
+one job at a time. `--port` to move it, `--no-open` to skip launching a tab.
+
+Bound to loopback only, deliberately: this server opens a real Chrome window and
+spends API credit, so it must not be reachable from other machines. It is
+stdlib-only — `http.server`, no framework, no dependencies beyond what the CLI
+already needs.
+
+The page states before you run anything that a Chrome window will open, and it
+always shows the three source articles with author, date, word count, and access
+level. That disclosure is the point of the tool: the verdict is only as good as
+what it read.
+
 ## Usage
 
 ```

@@ -47,7 +47,7 @@ def build_client() -> anthropic.Anthropic:
     return anthropic.Anthropic(api_key=config.api_key())
 
 
-def gather(client, ticker: str, verbose: bool = True) -> list[dict]:
+def gather(client, ticker: str, emit) -> list[dict]:
     """Phase 1 — run the tool loop and return the mirrored message history.
 
     The runner keeps its own copy of the conversation and does not expose it,
@@ -69,10 +69,10 @@ def gather(client, ticker: str, verbose: bool = True) -> list[dict]:
 
     for message in runner:
         messages.append({"role": "assistant", "content": message.content})
-        if verbose:
-            for block in message.content:
-                if block.type == "tool_use":
-                    print(f"  → {block.name}({block.input})")
+        for block in message.content:
+            if block.type == "tool_use":
+                emit({"phase": "tool_call", "name": block.name, "input": block.input,
+                      "message": f"  → {block.name}({block.input})"})
 
         tool_response = runner.generate_tool_call_response()
         if tool_response is not None:
@@ -107,15 +107,24 @@ def decide(client, ticker: str, history: list[dict]) -> StockVerdict:
     return verdict
 
 
-def analyze(ticker: str, verbose: bool = True) -> StockVerdict:
-    """Read the scraped articles for ``ticker`` and return a validated verdict."""
+def analyze(ticker: str, verbose: bool = True, on_event=None) -> StockVerdict:
+    """Read the scraped articles for ``ticker`` and return a validated verdict.
+
+    ``on_event`` receives progress dicts; without one, ``verbose`` prints them.
+    """
     symbol = normalize_ticker(ticker)
     client = build_client()
 
-    if verbose:
-        print(f"\nAnalyzing {symbol} with {config.MODEL_ID}...")
+    def emit(event):
+        if on_event:
+            on_event(event)
+        elif verbose:
+            print(event["message"])
 
-    history = gather(client, symbol, verbose=verbose)
+    emit({"phase": "analyze_start", "model": config.MODEL_ID,
+          "message": f"\nAnalyzing {symbol} with {config.MODEL_ID}..."})
+
+    history = gather(client, symbol, emit)
     verdict = decide(client, symbol, history)
 
     # The model is asked for the ticker it analyzed; keep it authoritative.
