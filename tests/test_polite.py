@@ -129,3 +129,60 @@ def test_detect_challenge_does_not_false_positive_on_article_mentioning_cloudfla
     <article>Cloudflare reported strong earnings. Analysts are checking your browser
     metaphors aside, the company grew 30%.</article></body></html>"""
     detect_challenge(FakePage(content=html, title="NET: Cloudflare's Moat"))
+
+
+# --- challenge markers must be VISIBLE, not merely present ----------------
+#
+# The bug this pins: SA ships an empty, `hidden` #px-captcha container on every
+# page, and matching the bare string rejected a perfectly good listing page. A
+# Cloudflare false-positive test existed; PerimeterX had none, and PX is what
+# bit. Every marker now gets both directions.
+
+from src.scraper.polite import _CHALLENGE_ELEMENT_SELECTORS
+
+
+def _markup(selector, extra_class=""):
+    """Build a page containing `selector` as an id or class."""
+    ident = selector.lstrip("#.")
+    attr = f'id="{ident}"' if selector.startswith("#") else f'class="{ident} {extra_class}"'
+    if selector.startswith("#") and extra_class:
+        attr += f' class="{extra_class}"'
+    return f'<html><body><div {attr}></div><main>real article text</main></body></html>'
+
+
+@pytest.mark.parametrize("selector", _CHALLENGE_ELEMENT_SELECTORS)
+def test_hidden_marker_does_not_fire(selector):
+    """Present but hidden = a pre-rendered container, not a challenge."""
+    page = FakePage(_markup(selector, extra_class="hidden"), title="NVDA Analysis | Seeking Alpha")
+    detect_challenge(page)
+
+
+@pytest.mark.parametrize("selector", _CHALLENGE_ELEMENT_SELECTORS)
+@pytest.mark.parametrize("hider", ['style="display:none"', 'hidden', 'class="d-none"'])
+def test_marker_hidden_by_other_means_does_not_fire(selector, hider):
+    ident = selector.lstrip("#.")
+    attr = f'id="{ident}"' if selector.startswith("#") else f'class="{ident}"'
+    html = f'<html><body><div {attr} {hider}></div><main>text</main></body></html>'
+    detect_challenge(FakePage(html, title="NVDA Analysis | Seeking Alpha"))
+
+
+@pytest.mark.parametrize("selector", _CHALLENGE_ELEMENT_SELECTORS)
+def test_marker_hidden_by_an_ancestor_does_not_fire(selector):
+    """SA's real markup hides the WRAPPER, not the captcha div itself."""
+    ident = selector.lstrip("#.")
+    attr = f'id="{ident}"' if selector.startswith("#") else f'class="{ident}"'
+    html = f'<html><body><div class="fixed hidden size-full"><div {attr}></div></div></body></html>'
+    detect_challenge(FakePage(html, title="NVDA Analysis | Seeking Alpha"))
+
+
+@pytest.mark.parametrize("selector", _CHALLENGE_ELEMENT_SELECTORS)
+def test_visible_marker_does_fire(selector):
+    """The other direction: an actual challenge must still be caught.
+
+    Note these divs are EMPTY, matching how PerimeterX and Cloudflare ship them
+    — the widget is injected by JS after load. Emptiness is therefore not usable
+    as a discriminator; visibility is.
+    """
+    page = FakePage(_markup(selector), title="Access to this page has been denied")
+    with pytest.raises(BlockedError):
+        detect_challenge(page)

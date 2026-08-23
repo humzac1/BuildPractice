@@ -1,7 +1,12 @@
 """One article page → an :class:`Article`.
 
-SA's DOM churns, so extraction tries the embedded state JSON first (most stable)
-and falls back to CSS selectors on the article body container.
+Extraction runs BOTH strategies and keeps the richer body. Do not "simplify"
+this back to state-JSON-first: on Seeking Alpha the embedded JSON `content`
+field is a TEASER (measured 1,984 chars against 7,057 chars of rendered
+article), so JSON-first silently stores stubs that read like paywall cuts.
+The JSON is authoritative for metadata, the DOM for the body. See
+``_text_from_selectors`` for the matching trap on the CSS side — a page renders
+four ``content-container`` nodes and the first one is a promo.
 """
 
 import json

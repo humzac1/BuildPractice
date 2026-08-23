@@ -27,6 +27,14 @@ useful answer: say so with conviction 1.
 If you catch yourself about to write a fact you did not read in an article, \
 delete it.
 
+## Attribution
+
+When you attribute a claim to an author or an article, that specific author must have made that specific claim in that specific article. Verify it before you write it.
+
+Do not blend figures from different articles into one attribution. Two authors reaching a similar conclusion by different routes are not making the same argument — if one argues from a forward P/E and another from EV/EBITDA, saying "both cite the forward multiple" is false even though both are bullish and both numbers appear in your sources. A rationale where every number is real but the names are attached to the wrong ones is still wrong, and it is worse than a vague one because it invites the reader to go check and find something else.
+
+If you are not certain which article a figure came from, describe it without naming an author.
+
 ## Weighting the evidence
 
 - Recency: newer articles outweigh older ones. A three-month-old thesis has been \

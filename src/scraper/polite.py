@@ -56,8 +56,10 @@ _CHALLENGE_SCRIPT_MARKERS = (
     "cf_chl_opt",
     "__cf_chl",
     "/cdn-cgi/challenge-platform",
-    "cf-browser-verification",
 )
+# `cf-browser-verification` is deliberately NOT here: it is an element class,
+# so it belongs to the visibility-gated selector path below. Matching it as a
+# bare string is the same mistake that made px-captcha reject good pages.
 
 # Challenge widgets. Presence alone is NOT enough: Seeking Alpha ships an empty,
 # `hidden` #px-captcha container on EVERY page, ready to be revealed if
