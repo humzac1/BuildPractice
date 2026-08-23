@@ -10,6 +10,8 @@ import random
 import re
 import time
 
+from bs4 import BeautifulSoup
+
 from .. import config
 
 
@@ -49,19 +51,30 @@ def jitter_sleep(bounds: tuple[float, float]) -> float:
     return delay
 
 
-# Structural markers only — matching prose like "checking your browser" would
-# fire on any article that happens to discuss bot detection.
-_CHALLENGE_MARKERS = (
-    "cf-challenge",
+# Scripts and tokens that only ever load on an actual challenge page.
+_CHALLENGE_SCRIPT_MARKERS = (
     "cf_chl_opt",
     "__cf_chl",
-    "challenge-platform",
+    "/cdn-cgi/challenge-platform",
     "cf-browser-verification",
-    "cf-turnstile",
-    "px-captcha",
-    "distil_r_captcha",
-    "g-recaptcha",
 )
+
+# Challenge widgets. Presence alone is NOT enough: Seeking Alpha ships an empty,
+# `hidden` #px-captcha container on EVERY page, ready to be revealed if
+# PerimeterX decides to challenge. Matching the bare string rejected a perfectly
+# good listing page. These fire only when the element is actually visible.
+_CHALLENGE_ELEMENT_SELECTORS = (
+    "#px-captcha",
+    "#px-captcha-wrapper",
+    "#cf-challenge-running",
+    ".cf-browser-verification",
+    ".cf-turnstile",
+    "#distil_r_captcha",
+    ".g-recaptcha",
+    "#challenge-form",
+)
+
+_HIDDEN_CLASSES = {"hidden", "invisible", "d-none", "sr-only"}
 
 _CHALLENGE_TITLES = (
     "just a moment",
@@ -88,6 +101,35 @@ _RELOGIN_HINT = (
     "Re-run `python -m src.main --login` and sign in to Seeking Alpha by hand, "
     "then try again."
 )
+
+
+def _is_hidden(node) -> bool:
+    """True if the node or any ancestor is hidden from the user."""
+    current = node
+    while current is not None and getattr(current, "attrs", None) is not None:
+        classes = set(current.get("class") or [])
+        if classes & _HIDDEN_CLASSES:
+            return True
+        if current.has_attr("hidden"):
+            return True
+        style = (current.get("style") or "").replace(" ", "").lower()
+        if "display:none" in style or "visibility:hidden" in style:
+            return True
+        current = current.parent
+    return False
+
+
+def _visible_challenge_selector(html_text: str) -> str | None:
+    """Return the selector of a visible challenge widget, if there is one."""
+    if not any(sel.lstrip("#.") in html_text for sel in _CHALLENGE_ELEMENT_SELECTORS):
+        return None
+
+    soup = BeautifulSoup(html_text, "html.parser")
+    for selector in _CHALLENGE_ELEMENT_SELECTORS:
+        for node in soup.select(selector):
+            if not _is_hidden(node):
+                return selector
+    return None
 
 
 def detect_challenge(page) -> None:
@@ -118,12 +160,19 @@ def detect_challenge(page) -> None:
         content = ""
     lowered = content.lower()
 
-    for marker in _CHALLENGE_MARKERS:
+    for marker in _CHALLENGE_SCRIPT_MARKERS:
         if marker in lowered:
             raise BlockedError(
                 f"Bot challenge page detected (marker: {marker!r}). "
                 f"Stopping rather than retrying into a block. {_RELOGIN_HINT}"
             )
+
+    visible = _visible_challenge_selector(content)
+    if visible:
+        raise BlockedError(
+            f"Bot challenge page detected (visible widget: {visible}). "
+            f"Stopping rather than retrying into a block. {_RELOGIN_HINT}"
+        )
 
     unescaped = html.unescape(lowered)
     for phrase in _CHALLENGE_PHRASES:
@@ -138,3 +187,31 @@ def detect_challenge(page) -> None:
             raise BlockedError(
                 f"Seeking Alpha served a login wall instead of content. {_RELOGIN_HINT}"
             )
+
+
+def guard_or_dump(page, label: str, dump_html: bool = False) -> str:
+    """Run challenge detection, leaving the page on disk if it fires.
+
+    A BlockedError with no artifact is undiagnosable without another live page
+    load, and every live retry spends budget and raises block risk. The dump
+    also settles whether a detection was a genuine challenge or a false
+    positive in the detector itself.
+    """
+    from .article import dump_page
+
+    try:
+        html = page.content()
+    except Exception:
+        html = ""
+
+    try:
+        detect_challenge(page)
+    except BlockedError as exc:
+        if html:
+            path = dump_page(html, f"blocked_{label}.html")
+            raise BlockedError(f"{exc}\n\nThe blocking page was saved to {path}") from exc
+        raise
+
+    if dump_html and html:
+        dump_page(html, f"{label}.html")
+    return html

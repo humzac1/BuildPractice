@@ -6,14 +6,15 @@ and falls back to CSS selectors on the article body container.
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 
 from .. import config
 from ..models import Article, ArticleRef
 from ..ticker import normalize_ticker
-from .polite import detect_challenge, jitter_sleep
+from .polite import guard_or_dump, jitter_sleep
 
 ARTICLE_URL_RE = re.compile(r"/article/(\d+)-([A-Za-z0-9_-]+)")
 
@@ -37,6 +38,7 @@ NOISE_SELECTORS = (
     "script", "style", "noscript", "figure", "aside",
     '[data-test-id="comments"]', '[data-test-id="paywall"]',
     '[data-test-id="ad-slot"]', '[data-test-id="disclosure"]',
+    '[data-test-id="author-bio"]', '[data-test-id="article-disclosure"]',
 )
 
 # A usable body can be short — a paywalled teaser is a legitimate one-paragraph
@@ -62,6 +64,65 @@ def normalize_timestamp(raw: str | None) -> str | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# SA renders listing dates as relative text in the site's timezone — there are
+# no <time datetime> attributes on the listing at all.
+_TIME_RE = re.compile(r"(\d{1,2}):(\d{2})\s*([AaPp])\.?[Mm]")
+_ABS_DATE_RE = re.compile(
+    r"([A-Za-z]{3})\w*\.?\s+(\d{1,2}),?\s+(\d{4})"
+)
+_MONTHS = {m: i for i, m in enumerate(
+    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+
+
+def _time_of_day(text: str) -> tuple[int, int]:
+    match = _TIME_RE.search(text)
+    if not match:
+        return (0, 0)
+    hour, minute, meridiem = int(match.group(1)), int(match.group(2)), match.group(3).lower()
+    if meridiem == "p" and hour != 12:
+        hour += 12
+    elif meridiem == "a" and hour == 12:
+        hour = 0
+    return (hour, minute)
+
+
+def parse_listing_date(text: str, now: datetime | None = None) -> str | None:
+    """Parse an SA listing date to ``YYYY-MM-DDTHH:MM:SSZ``.
+
+    Handles the relative forms SA actually renders ("Today, 10:47 AM",
+    "Yesterday, 3:33 PM") as well as absolute ones ("Aug. 19, 2026, 1:05 PM").
+    Relative dates are resolved in the site's timezone, then converted to UTC.
+    Returns None on anything unrecognized rather than guessing.
+    """
+    if not text or not text.strip():
+        return None
+
+    site_tz = ZoneInfo(config.TIMEZONE_ID)
+    now = (now or datetime.now(timezone.utc)).astimezone(site_tz)
+    lowered = text.strip().lower()
+    hour, minute = _time_of_day(text)
+
+    local = None
+    if lowered.startswith("today"):
+        local = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    elif lowered.startswith("yesterday"):
+        local = (now - timedelta(days=1)).replace(
+            hour=hour, minute=minute, second=0, microsecond=0)
+    else:
+        match = _ABS_DATE_RE.search(text)
+        if match:
+            month = _MONTHS.get(match.group(1)[:3].lower())
+            if month:
+                local = datetime(
+                    int(match.group(3)), month, int(match.group(2)),
+                    hour, minute, tzinfo=site_tz,
+                )
+
+    if local is None:
+        return None
+    return local.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _ids_from_url(url: str) -> tuple[str | None, str | None]:
@@ -126,13 +187,19 @@ def _from_state_json(soup) -> dict | None:
 
 
 def _text_from_selectors(soup, selectors) -> str | None:
+    """Extract the article body, taking the richest matching node.
+
+    A live SA article page renders FOUR [data-test-id="content-container"]
+    nodes: a portfolio promo, the article itself, the author bio, and the
+    disclosure. select_one() took the promo, which stored every article as a
+    ~37-word body that looked exactly like a paywall truncation. Within one
+    selector the body is the node with the most text.
+    """
     for selector in selectors:
-        node = soup.select_one(selector)
-        if node is None:
-            continue
-        text = _html_to_text(str(node))
-        if len(text) >= MIN_BODY_CHARS:
-            return text
+        candidates = [_html_to_text(str(node)) for node in soup.select(selector)]
+        candidates = [t for t in candidates if len(t) >= MIN_BODY_CHARS]
+        if candidates:
+            return max(candidates, key=len)
     return None
 
 
@@ -180,9 +247,16 @@ def parse_article(html: str, ticker: str, url: str) -> Article:
         if payload.get("isPaywalled") or payload.get("is_paywalled"):
             paywalled = True
 
-    if len(body) < MIN_BODY_CHARS:
-        # Strategy 2: CSS on the article-body container.
-        body = _text_from_selectors(soup, BODY_SELECTORS) or ""
+    # Strategy 2: CSS on the article-body container.
+    #
+    # Both strategies run and the richer result wins. SA's embedded state JSON
+    # carries only a TEASER in its `content` field — measured at 1,984 chars
+    # (37 words) against 7,057 chars of real article in the rendered DOM. So
+    # the JSON is authoritative for metadata but not for the body; preferring
+    # it outright stored every article as a stub that read like a paywall cut.
+    css_body = _text_from_selectors(soup, BODY_SELECTORS) or ""
+    if len(css_body) > len(body):
+        body = css_body
 
     if len(body) < MIN_BODY_CHARS:
         raise ParseError(
@@ -227,11 +301,7 @@ def fetch_article(page, ref: ArticleRef, ticker: str, budget, dump_html: bool = 
     budget.spend()
     page.goto(ref.url, timeout=config.NAV_TIMEOUT_MS, wait_until="domcontentloaded")
     jitter_sleep(config.DELAY_BEFORE_READ)
-    detect_challenge(page)
-
-    html = page.content()
-    if dump_html:
-        dump_page(html, f"article_{ref.article_id}.html")
+    html = guard_or_dump(page, f"article_{ref.article_id}", dump_html)
 
     article = parse_article(html, ticker=ticker, url=ref.url)
     # The listing's timestamp is a decent fallback when the page omits one.

@@ -21,11 +21,19 @@ POLL_INTERVAL_S = 2.0
 
 # Cookies that exist ONLY after a successful sign-in.
 #
+# CONFIRMED by observation, not inferred. A real sign-in on 2026-08-23 wrote all
+# three of these at 01:56:14 (alongside user_nick, user_devices, u_voc,
+# has_paid_subscription, ever_pro, gk_user_access, _sapi_session_id), expiring
+# 2027-09-27. Do not re-litigate these names without new evidence.
+#
 # `machine_cookie` is deliberately absent: it is SA's anonymous device
-# identifier, written on the very first page load before any sign-in. Treating
-# it as a login marker made --login close its own window instantly and would
-# have let a scrape run signed-out, tagging every article access="preview".
-# Anything added here must be absent before login.
+# identifier. In the same profile it is timestamped 01:46:43 — ten minutes
+# BEFORE the login. Treating it as a login marker made --login close its own
+# window instantly and would have let a scrape run signed-out, tagging every
+# article access="preview". Anything added here must be absent before login.
+#
+# `user_remember_token` is HttpOnly, which is why has_session() must read
+# through context.cookies() and not document.cookie.
 SESSION_COOKIES = ("user_id", "user_remember_token", "sapu")
 
 

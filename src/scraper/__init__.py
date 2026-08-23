@@ -22,12 +22,7 @@ def scrape_ticker(ticker: str, headless: bool = False, dump_html: bool = False) 
         require_session(context)
         page = open_page(context)
 
-        refs = discover_articles(page, symbol, budget)
-        if dump_html:
-            from .article import dump_page
-
-            dump_page(page.content(), f"analysis_listing_{symbol}.html")
-
+        refs = discover_articles(page, symbol, budget, dump_html=dump_html)
         print(f"Found {len(refs)} recent analysis articles for {symbol}.")
 
         for ref in refs:

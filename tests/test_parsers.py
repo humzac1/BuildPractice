@@ -30,12 +30,12 @@ class FakePage:
 # --- discover -----------------------------------------------------------
 
 def test_listing_returns_three_most_recent_in_dom_order():
-    refs = parse_listing(fixture("analysis_listing.html"), limit=3)
+    refs = parse_listing(fixture("synthetic_analysis_listing.html"), limit=3)
     assert [r.article_id for r in refs] == ["4939363", "4938111", "4937002"]
 
 
 def test_listing_parses_ref_fields():
-    ref = parse_listing(fixture("analysis_listing.html"), limit=3)[0]
+    ref = parse_listing(fixture("synthetic_analysis_listing.html"), limit=3)[0]
     assert ref.article_id == "4939363"
     assert ref.slug == "nvidia-the-real-test-comes-after-earnings"
     assert ref.url == "https://seekingalpha.com/article/4939363-nvidia-the-real-test-comes-after-earnings"
@@ -45,19 +45,19 @@ def test_listing_parses_ref_fields():
 
 def test_listing_dedupes_repeated_links():
     """The promo block links the same article again; it must not appear twice."""
-    refs = parse_listing(fixture("analysis_listing.html"), limit=10)
+    refs = parse_listing(fixture("synthetic_analysis_listing.html"), limit=10)
     ids = [r.article_id for r in refs]
     assert len(ids) == len(set(ids))
 
 
 def test_listing_ignores_news_and_instablog_links():
-    refs = parse_listing(fixture("analysis_listing.html"), limit=10)
+    refs = parse_listing(fixture("synthetic_analysis_listing.html"), limit=10)
     assert all("/article/" in r.url for r in refs)
     assert "4200111" not in [r.article_id for r in refs]
 
 
 def test_listing_respects_limit():
-    assert len(parse_listing(fixture("analysis_listing.html"), limit=2)) == 2
+    assert len(parse_listing(fixture("synthetic_analysis_listing.html"), limit=2)) == 2
 
 
 def test_listing_raises_when_no_articles_found():
@@ -155,5 +155,47 @@ def test_detect_challenge_fires_on_saved_cloudflare_fixture():
 
 
 def test_detect_challenge_passes_saved_article_fixtures():
-    for name in ("article_next_data.html", "article_css_only.html", "analysis_listing.html"):
+    for name in ("article_next_data.html", "article_css_only.html", "synthetic_analysis_listing.html"):
         detect_challenge(FakePage(fixture(name), title="Seeking Alpha"))
+
+
+# --- blocks must leave evidence behind -----------------------------------
+
+class RecordingPage:
+    """A page that always looks like a PerimeterX challenge."""
+
+    def __init__(self, html):
+        self._html = html
+        self.goto_calls = []
+
+    def goto(self, url, **kw):
+        self.goto_calls.append(url)
+
+    def content(self):
+        return self._html
+
+    @property
+    def url(self):
+        return "https://seekingalpha.com/symbol/NVDA/analysis"
+
+    def title(self):
+        return "Access to this page has been denied"
+
+
+def test_a_block_dumps_the_page_for_diagnosis(tmp_path, monkeypatch):
+    """A BlockedError with no artifact is undiagnosable without another live
+    page load — and every live retry spends budget and raises block risk."""
+    from src import config
+    from src.scraper import discover
+    from src.scraper.polite import BlockedError, RequestBudget
+
+    monkeypatch.setattr(config, "FIXTURES_DIR", tmp_path)
+    monkeypatch.setattr(discover, "jitter_sleep", lambda bounds: 0.0)
+
+    page = RecordingPage('<html><body><div id="px-captcha">bot check</div></body></html>')
+    with pytest.raises(BlockedError):
+        discover.discover_articles(page, "NVDA", RequestBudget())
+
+    dumps = list(tmp_path.glob("blocked_*.html"))
+    assert dumps, "a block must leave the page on disk"
+    assert "px-captcha" in dumps[0].read_text()

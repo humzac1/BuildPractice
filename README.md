@@ -178,33 +178,37 @@ a model-supplied ticker can't escape the data folder either.
 ## Testing
 
 ```bash
-.venv/bin/python -m pytest -q          # 108 offline tests, no network
+.venv/bin/python -m pytest -q          # 150 offline tests, no network
 ```
 
 The whole suite runs offline. Parser tests go against saved HTML in
 `tests/fixtures/`; a conftest fixture redirects `DATA_DIR` to a temp path so
 nothing touches your real `data/`.
 
-### Fixtures are synthetic
+### Fixtures
 
-`tests/fixtures/*.html` are **hand-written HTML modeling Seeking Alpha's
-structure — not captures of real SA pages.** They were written without network
-access to the live site.
+`tests/fixtures/` holds **real Seeking Alpha HTML captured 2026-08-22** from a
+logged-in session:
 
-That means the parser tests prove the extraction *logic* is correct and
-repeatable, but they cannot prove the selectors match today's Seeking Alpha.
-Those are different claims and it's worth keeping them apart.
+| File | What it is |
+|---|---|
+| `real_analysis_listing_NVDA.html` | `/symbol/NVDA/analysis`, 20 articles |
+| `article_4939363.html`, `article_4939359.html`, `article_4939219.html` | Full article pages |
+| `synthetic_*.html`, `article_next_data.html`, `article_preview.html`, … | Hand-written edge cases (paywalled preview, empty page, Cloudflare interstitial) that the live capture didn't happen to contain |
 
-Replacing them fixes that. On your first successful scrape:
+The real captures are what make `tests/test_real_sa_html.py` a genuine
+regression test against SA's actual markup — selector rot shows up as a failing
+test rather than a debugging session. Three live bugs are pinned there, each
+one invisible to the synthetic fixtures.
+
+Refresh them any time with `--dump-html`, which overwrites the same filenames:
 
 ```bash
 .venv/bin/python -m src.main NVDA --scrape-only --dump-html
 ```
 
-Real pages land in `tests/fixtures/`. Point the tests in
-`tests/test_parsers.py` at those filenames and the suite turns into a genuine
-regression test against SA's actual markup — at which point selector rot
-becomes a failing test instead of a debugging session.
+A `BlockedError` also dumps the offending page as `blocked_<label>.html`, so a
+block can be diagnosed offline instead of by re-running against the live site.
 
 ### The live API test has never passed
 
