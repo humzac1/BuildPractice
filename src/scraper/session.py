@@ -5,6 +5,9 @@ forges cookies or bypasses a paywall — it drives a real browser that holds you
 own Seeking Alpha session.
 """
 
+import select
+import sys
+import time
 from contextlib import contextmanager
 
 from playwright.sync_api import sync_playwright
@@ -13,10 +16,17 @@ from .. import config
 from .polite import BlockedError
 
 LOGIN_URL = f"{config.SA_BASE}/login"
-LOGIN_TIMEOUT_MS = 10 * 60 * 1000  # you may have to clear a captcha and 2FA
+LOGIN_TIMEOUT_S = 10 * 60  # you may have to clear a captcha and 2FA
+POLL_INTERVAL_S = 2.0
 
-# Set once SA has authenticated the browser.
-SESSION_COOKIES = ("machine_cookie", "user_id", "sapu")
+# Cookies that exist ONLY after a successful sign-in.
+#
+# `machine_cookie` is deliberately absent: it is SA's anonymous device
+# identifier, written on the very first page load before any sign-in. Treating
+# it as a login marker made --login close its own window instantly and would
+# have let a scrape run signed-out, tagging every article access="preview".
+# Anything added here must be absent before login.
+SESSION_COOKIES = ("user_id", "user_remember_token", "sapu")
 
 
 @contextmanager
@@ -43,16 +53,48 @@ def browser_context(headless: bool = False):
             context.close()
 
 
+def cookie_names(context) -> list[str]:
+    """Every Seeking Alpha cookie name in the profile, sorted.
+
+    Returns empty if the context is gone — closing the browser window mid-login
+    should read as "not signed in", not crash the CLI.
+    """
+    try:
+        return sorted({c["name"] for c in context.cookies(config.SA_BASE)})
+    except Exception as exc:  # the window was closed out from under us
+        print(f"  (could not read cookies: {exc})", file=sys.stderr)
+        return []
+
+
 def has_session(context) -> bool:
-    """True when the profile holds a Seeking Alpha login cookie."""
-    names = {c["name"] for c in context.cookies(config.SA_BASE)}
-    return any(name in names for name in SESSION_COOKIES)
+    """True when the profile holds a Seeking Alpha login cookie.
+
+    Reads through ``context.cookies()`` rather than ``document.cookie``: the
+    latter cannot see HttpOnly cookies, so a session cookie set HttpOnly would
+    be invisible to it.
+    """
+    names = set(cookie_names(context))
+    return any(marker in names for marker in SESSION_COOKIES)
+
+
+def _enter_pressed() -> bool:
+    """True if the user has typed Enter, without blocking if they haven't."""
+    if not sys.stdin or not sys.stdin.isatty():
+        return False
+    try:
+        ready, _, _ = select.select([sys.stdin], [], [], 0)
+    except (OSError, ValueError):  # stdin closed or not selectable
+        return False
+    if not ready:
+        return False
+    sys.stdin.readline()
+    return True
 
 
 def run_login() -> bool:
     """Open a headed window and wait for the user to sign in by hand.
 
-    Returns True once a session cookie appears. Credentials are never read,
+    Returns True once a login cookie appears. Credentials are never read,
     stored, or transmitted by this code — you type them into the browser.
     """
     with browser_context(headless=False) as context:
@@ -61,24 +103,51 @@ def run_login() -> bool:
 
         print(f"\nA browser window is open at {LOGIN_URL}.")
         print("Sign in to Seeking Alpha by hand — captcha and 2FA included.")
-        print("This window will close on its own once your session is saved.\n")
+        print("The window closes on its own once your session is saved.")
+        print("If it stays open after you have signed in, press Enter here.\n")
 
-        try:
-            page.wait_for_function(
-                "() => document.cookie.includes('user_id') || document.cookie.includes('machine_cookie')",
-                timeout=LOGIN_TIMEOUT_MS,
-            )
-        except Exception:
-            pass
+        deadline = time.monotonic() + LOGIN_TIMEOUT_S
+        confirmed_by_user = False
+        window_closed = False
+
+        while time.monotonic() < deadline:
+            if has_session(context):
+                break
+
+            if _enter_pressed():
+                confirmed_by_user = True
+                break
+
+            if page.is_closed():
+                window_closed = True
+                break
+
+            time.sleep(POLL_INTERVAL_S)
 
         if has_session(context):
             print(f"Session saved to {config.PROFILE_DIR}. Future runs reuse it silently.")
             return True
 
-        print(
-            "No Seeking Alpha session cookie was found before the window timed out.\n"
-            "Re-run `python -m src.main --login` and complete the sign-in."
-        )
+        # Report what is actually in the profile rather than guessing again at
+        # which cookie SA uses.
+        found = cookie_names(context)
+        if confirmed_by_user:
+            print("\nYou reported being signed in, but none of the expected login "
+                  f"cookies {list(SESSION_COOKIES)} are present.")
+        elif window_closed:
+            print("\nThe browser window was closed before a login cookie appeared.")
+        else:
+            print(f"\nTimed out after {LOGIN_TIMEOUT_S // 60} minutes without a login cookie.")
+
+        if found:
+            print(f"\nSeeking Alpha cookies currently in the profile ({len(found)}):")
+            print("  " + ", ".join(found))
+            print("\nIf you ARE signed in, one of the names above is SA's login marker.")
+            print("Add it to SESSION_COOKIES in src/scraper/session.py and re-run.")
+        else:
+            print("\nNo seekingalpha.com cookies at all — the page may not have loaded.")
+
+        print("\nRe-run `python -m src.main --login` to try again.")
         return False
 
 

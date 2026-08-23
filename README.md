@@ -58,6 +58,9 @@ A browser window opens. Sign in by hand — captcha and 2FA included. The window
 closes itself once the session cookie is saved to `.browser-profile/`. Every
 later run reuses it silently.
 
+If the window closes immediately, or stays open after you've signed in, see
+[Login troubleshooting](#login-troubleshooting).
+
 **2. Scrape first, and capture the real HTML while you're at it.**
 
 ```bash
@@ -76,6 +79,25 @@ Check `data/NVDA/` for three JSON files with non-empty `body` fields.
 ```bash
 .venv/bin/python -m src.main NVDA
 ```
+
+### Login troubleshooting
+
+`--login` polls `context.cookies()` every 2s looking for a cookie that only
+exists after a successful sign-in — currently `user_id`, `user_remember_token`,
+or `sapu`. It reads through the browser context rather than `document.cookie`
+because the latter cannot see HttpOnly cookies.
+
+`machine_cookie` is **not** one of those markers, despite looking like one. SA
+writes it on the very first page load, before any sign-in — it's an anonymous
+device id. An earlier version of this tool treated it as a login marker, which
+made the window close instantly on launch and would have let scrapes run
+signed-out with every article mistakenly tagged `access: "preview"`.
+
+If the window stays open after you've signed in, SA may have changed its cookie
+name. **Press Enter in the terminal** — the tool prints every seekingalpha.com
+cookie currently in the profile. One of them is the real login marker; add it to
+`SESSION_COOKIES` in `src/scraper/session.py` and re-run. Closing the window
+also ends the wait cleanly rather than hanging until the 10-minute deadline.
 
 ## Usage
 
